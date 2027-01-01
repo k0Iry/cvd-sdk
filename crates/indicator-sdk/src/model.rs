@@ -556,6 +556,20 @@ pub struct ContextSpec {
     /// the hint and send the full fixed prefix, so it never guarantees
     /// coverage: the plugin must still check its anchor with `anchor_span` and
     /// a limit of at most `bars_for(tf) + 1`. Absent = no hint.
+    ///
+    /// Declaring it is also an author promise of pre-anchor invariance. For
+    /// identical scope, `revision`, parameters and end, when the exact anchor
+    /// is covered and the contiguous bars from the anchor through that end are
+    /// identical, changing, omitting or prepending valid earlier bars must not
+    /// change the output. Values are compared by bar time from the anchor bar
+    /// (included) onwards: the same values are missing and numbers are bitwise
+    /// equal, whether the anchor is a warm-up bar or an output bar.
+    ///
+    /// Nothing is promised under partial coverage (absent anchor or a gap),
+    /// when the cap cuts the span, or across different revisions. The promise
+    /// concerns plugin output only and is not a host coverage guarantee. For
+    /// example, a sum started at the first supplied bar breaks it, while a sum
+    /// started at the first index of the `anchor_span` range keeps it.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present_string")]
     pub since: Option<String>,
 }

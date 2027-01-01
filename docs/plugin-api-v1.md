@@ -200,6 +200,46 @@ an output needs warm-up bars from before the anchor. The plugin must still check
 in Rust, call `input.anchor_span(start, limit)` with `limit` no greater than
 `context.bars_for(tf) + 1`.
 
+#### Pre-anchor invariance
+
+Declaring `since` is also an author promise: bars before the anchor do not affect the
+result. Take two requests with the same scope, `revision`, parameters and end, where both
+contain the exact anchor and identical, contiguous bars from the anchor through that end.
+Changing, omitting or prepending valid earlier bars must not change the output:
+
+* Compare values by bar time, for every bar at or after the anchor that both requests
+  output, including the anchor bar itself.
+* Missing values must be missing in both, and numbers must be bitwise equal. A rounding
+  difference breaks the promise.
+* It holds whether the anchor arrives as a warm-up bar or as an output bar, so a
+  different `output_from` must not change the value of a given bar.
+
+There is no promise when either request covers the anchor only partially (absent anchor or
+a gap), when the span is cut by the cap, or when the revisions differ. The promise is about
+plugin output only. It does not oblige the host to deliver the anchor, so the coverage
+check above is still required. No additional descriptor field is involved.
+
+For example, in this pseudocode for a running sum since the anchor, `close` holds the
+closes of the whole input and every output starts as `null`:
+
+```text
+// Invalid: starts at the first supplied bar, so the prefix changes every value.
+sum = 0
+for i in 0..close.len():
+    sum += close[i]
+    if i >= output_from: out[i - output_from] = sum
+
+// Valid: starts at the exact anchor, even when it is a warm-up bar.
+span = input.anchor_span(start, limit)
+sum = 0
+for i in span.range:
+    sum += close[i]
+    if i >= output_from: out[i - output_from] = sum
+```
+
+Summing from the first supplied bar and then subtracting the pre-anchor total is also
+invalid: it is equal on paper, but floating-point rounding still depends on the prefix.
+
 The ABI stays at 1 and existing WASM modules are unaffected. In Rust the field is
 `ContextSpec.since: Option<String>`; exhaustive `ContextSpec` literals must add
 `since: None` or `..Default::default()`. Documenting the field here does not mean that
