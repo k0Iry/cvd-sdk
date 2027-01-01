@@ -33,6 +33,113 @@ fn history_revision_invariant_rejects_non_bool() {
     }
 }
 
+/// Wire form of a stateless bar descriptor whose context carries `since`.
+fn since_wire(since: serde_json::Value) -> serde_json::Value {
+    let mut v = serde_json::to_value(desc()).unwrap();
+    v["live"] = false.into();
+    v["context"]["since"] = since;
+    v["params"].as_array_mut().unwrap().extend([
+        serde_json::json!({"key":"t0","label":"","type":"time","default":0}),
+        serde_json::json!({"key":"a0","label":"","type":"anchor_point","default":{"time":0,"price":1.5}}),
+        serde_json::json!({"key":"p0","label":"","type":"price","default":1.5}),
+    ]);
+    v
+}
+
+fn accepts(v: &serde_json::Value) -> bool {
+    serde_json::from_value::<Descriptor>(v.clone()).is_ok_and(|d| d.validate().is_ok())
+}
+
+#[test]
+fn context_since_is_omitted_when_absent() {
+    let v = serde_json::to_value(desc()).unwrap();
+    assert!(v["context"].get("since").is_none());
+    // A descriptor written before the field existed decodes and re-encodes unchanged.
+    let back: Descriptor = serde_json::from_value(v.clone()).unwrap();
+    back.validate().unwrap();
+    assert_eq!(serde_json::to_value(&back).unwrap(), v);
+}
+
+#[test]
+fn context_since_roundtrips_for_time_and_anchor_point() {
+    for key in ["t0", "a0"] {
+        let v = since_wire(key.into());
+        let d: Descriptor = serde_json::from_value(v.clone()).unwrap();
+        d.validate().unwrap();
+        assert_eq!(serde_json::to_value(&d.context).unwrap(), v["context"], "{key}");
+    }
+}
+
+#[test]
+fn context_since_rejects_null_and_non_string() {
+    for bad in [
+        serde_json::Value::Null,
+        serde_json::json!(1),
+        serde_json::json!(true),
+        serde_json::json!(["t0"]),
+        serde_json::json!({"key":"t0"}),
+    ] {
+        let v = since_wire(bad.clone());
+        assert!(serde_json::from_value::<ContextSpec>(v["context"].clone()).is_err(), "accepted {bad}");
+    }
+}
+
+#[test]
+fn context_since_must_name_a_time_or_anchor_point_param() {
+    // Empty, undeclared, an output key, then declared parameters of other kinds.
+    for bad in ["", "missing", "l", "n", "m", "p0"] {
+        assert!(!accepts(&since_wire(bad.into())), "accepted {bad:?}");
+    }
+}
+
+#[test]
+fn context_since_allows_zero_bars_and_keeps_the_bar_cap() {
+    let mut v = since_wire("t0".into());
+    v["context"]["bars"] = 0.into();
+    v["context"]["per_tf"]["1h"] = 0.into();
+    assert!(accepts(&v));
+    v["context"]["bars"] = 1_000_000.into();
+    assert!(!accepts(&v));
+}
+
+// Book descriptors cannot declare time or anchor_point parameters, so no
+// `since` reference can resolve there.
+#[test]
+fn context_since_requires_plain_stateless_history() {
+    for (field, value) in [
+        ("live", serde_json::json!(true)),
+        ("periods", serde_json::json!(["utc_day"])),
+        ("history_revision_invariant", serde_json::json!(true)),
+    ] {
+        let mut v = since_wire("t0".into());
+        let target = if field == "live" { &mut v } else { &mut v["context"] };
+        target[field] = value;
+        assert!(!accepts(&v), "accepted since with {field}");
+        // The same descriptor is valid without `since`.
+        v["context"].as_object_mut().unwrap().remove("since");
+        assert!(accepts(&v), "rejected {field} without since");
+    }
+}
+
+#[test]
+fn history_anchor_reads_only_the_selected_parameter() {
+    let anchor = |key: &str, raw: &[u8]| {
+        let d: Descriptor = serde_json::from_value(since_wire(key.into())).unwrap();
+        d.validate().unwrap();
+        d.history_anchor(&resolve_params(&d, raw).unwrap())
+    };
+    assert_eq!(anchor("t0", br#"{"t0":119}"#), Some(119));
+    assert_eq!(anchor("a0", br#"{"a0":{"time":119,"price":1.5}}"#), Some(119));
+    assert_eq!(anchor("a0", br#"{"a0":{"time":119,"price":2.5}}"#), Some(119));
+    // Unset: defaults, explicit zero, or only the other parameter supplied.
+    assert_eq!(anchor("t0", b"{}"), None);
+    assert_eq!(anchor("a0", b"{}"), None);
+    assert_eq!(anchor("t0", br#"{"t0":0}"#), None);
+    assert_eq!(anchor("a0", br#"{"a0":{"time":0,"price":2.5}}"#), None);
+    assert_eq!(anchor("t0", br#"{"a0":{"time":119,"price":1.5}}"#), None);
+    assert_eq!(anchor("a0", br#"{"t0":119}"#), None);
+}
+
 fn desc() -> Descriptor {
     Descriptor {
         id: "t.x".into(),

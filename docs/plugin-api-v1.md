@@ -32,6 +32,10 @@ The SDK enables `serde_json/float_roundtrip` for bit-exact finite `f64` values.
 * `context.bars` (optionally per timeframe `1m 5m 15m 30m 1h`) is the bounded
   warm-up the host supplies **before** the first requested output bar. Max 8192.
   Required context comes from this declaration, never from host constants.
+* `context.since: string` (optional, omitted when unset; history-only bar
+  descriptors) — key of a `time` or `anchor_point` parameter. Hints that context
+  is needed only back to that time; see
+  [Context since an anchor](#context-since-an-anchor).
 * `context.book_delta: bool` (default `false`, omitted when false; book
   descriptors only) — opts in to
   [incremental book updates](plugin-wasm-v1.md#incremental-book-updates-op-5-optional).
@@ -161,6 +165,45 @@ as before.
 
 Rust code that matches `ParamKind` or `OutputKind` exhaustively needs new arms
 after an SDK update.
+
+### Context since an anchor
+
+`context.since` names the parameter that holds the start time. It lets a host request
+only the bars back to that anchor instead of the full fixed prefix:
+
+```json
+{ "id": "sample.since", "version": "1.0.0", "name": "Since anchor",
+  "description": "Bars since an exact anchor", "abi": 1,
+  "context": { "bars": 500, "per_tf": { "1h": 300 }, "since": "anchor" },
+  "params":  [ { "key": "anchor", "label": "Anchor", "type": "anchor_point", "default": { "time": 0, "price": 1.0 } } ],
+  "inputs":  [ "price" ],
+  "outputs": [ { "key": "count", "label": "Bars", "pane": "separate", "type": "line" } ],
+  "live": false }
+```
+
+* The value must be the nonempty key of a declared `time` or `anchor_point` parameter.
+  `null` and non-string values are rejected; omit the key instead.
+* It is valid only for stateless bar History: `live: false`, not a book descriptor, and
+  no `periods` or `history_revision_invariant`. `per_tf` is allowed.
+* `context.bars`, or its `per_tf` override, remains the maximum number of preceding bars.
+  `0` is valid and means no extra prefix.
+* A parameter time of `0` means unset. Other times are inclusive closing seconds: for a
+  bucket of `step` seconds, a valid close satisfies `time % step == step - 1`. The host
+  never snaps the time to a bar or fills missing bars.
+* The hint causes no extra fetch when the anchor is unset, in the future, misaligned,
+  beyond the maximum, already covered, past the end of available history, or behind a
+  known gap.
+
+`since` is an optimization hint, not a coverage guarantee. A host may ignore it and send
+the full fixed prefix, or send fewer bars that do not reach the anchor. Do not use it if
+an output needs warm-up bars from before the anchor. The plugin must still check coverage:
+in Rust, call `input.anchor_span(start, limit)` with `limit` no greater than
+`context.bars_for(tf) + 1`.
+
+The ABI stays at 1 and existing WASM modules are unaffected. In Rust the field is
+`ContextSpec.since: Option<String>`; exhaustive `ContextSpec` literals must add
+`since: None` or `..Default::default()`. Documenting the field here does not mean that
+a given host release implements the optimization.
 
 ### Counting from an exact anchor (Rust)
 
