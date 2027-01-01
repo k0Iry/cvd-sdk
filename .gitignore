@@ -1,0 +1,10 @@
+# Build output, including standalone examples.
+target/
+
+# Cargo.lock files are committed: documented commands use --locked.
+
+# Editor and OS files
+.DS_Store
+.idea/
+.vscode/
+*.swp

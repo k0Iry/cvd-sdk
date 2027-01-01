@@ -1,0 +1,28 @@
+[workspace]
+resolver = "2"
+members = ["crates/indicator-sdk"]
+
+[workspace.package]
+edition = "2021"
+version = "0.1.0"
+publish = false
+license = "Apache-2.0"
+rust-version = "1.96"
+
+# These two lints are about the shape of existing code, not about mistakes.
+# Everything else is expected to pass `cargo clippy -- -D warnings`.
+[workspace.lints.clippy]
+too_many_arguments = "allow"
+type_complexity = "allow"
+
+[profile.release]
+panic = "unwind"
+
+# Browser WASM builds: panic aborts (trap) on wasm32 only; native builds keep
+# `release` (panic = "unwind").
+[profile.wasm-release]
+inherits = "release"
+panic = "abort"
+opt-level = 3
+lto = true
+codegen-units = 1
