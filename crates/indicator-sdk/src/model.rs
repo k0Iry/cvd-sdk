@@ -499,6 +499,11 @@ impl DrawingPackage {
     }
 }
 
+/// Present values must be strings: an explicit `null` is rejected.
+fn present_string<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(d).map(Some)
+}
+
 /// Bounded warm-up the host must provide before the first output bar.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct ContextSpec {
@@ -537,6 +542,22 @@ pub struct ContextSpec {
     /// existing check still applies. Absent / false = no promise.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub history_revision_invariant: bool,
+    /// Opt-in request optimization hint (stateless bar `HISTORY` only): key of
+    /// a declared [`ParamKind::Time`] or [`ParamKind::AnchorPoint`] parameter
+    /// selecting the first bar needed, by its inclusive closing second (when
+    /// the bucket width is `step`, valid closes are `step - 1` modulo `step`).
+    /// A time of 0 means unset. [`ContextSpec::bars_for`] stays the maximum
+    /// number of preceding bars; zero is valid and allows no extra prefix.
+    ///
+    /// A host may use it to fetch only the exact contiguous bars back to the
+    /// anchor, and fetches nothing for an anchor that is unset, future,
+    /// misaligned, over the cap, already covered, exhausted or behind a known
+    /// gap. Anchors are never snapped and gaps never filled. Hosts may ignore
+    /// the hint and send the full fixed prefix, so it never guarantees
+    /// coverage: the plugin must still check its anchor with `anchor_span` and
+    /// a limit of at most `bars_for(tf) + 1`. Absent = no hint.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present_string")]
+    pub since: Option<String>,
 }
 
 /// Instrument metadata a book plugin may opt into (`context.book`).
@@ -1381,6 +1402,14 @@ impl Descriptor {
         self.inputs.contains(&InputField::OrderBook)
     }
 
+    /// Time selected by the [`ContextSpec::since`] parameter, in UTC epoch
+    /// seconds; `None` if undeclared or unset (0). Expects a validated
+    /// descriptor and resolved `params`. Alignment and coverage are not checked.
+    pub fn history_anchor(&self, params: &ParamValues) -> Option<i64> {
+        let key = self.context.since.as_deref()?;
+        params.time(key).or_else(|| params.anchor_point(key).map(|a| a.time)).filter(|t| *t > 0)
+    }
+
     /// Structural validation performed by the host at load time.
     pub fn validate(&self) -> Result<(), PluginError> {
         let levels = self.outputs.iter().filter(|o| o.kind == OutputKind::PriceLevels).count();
@@ -1488,6 +1517,26 @@ impl Descriptor {
                 codes::INCOMPATIBLE,
                 "history_revision_invariant is not allowed on a book descriptor",
             ));
+        }
+        if let Some(key) = &self.context.since {
+            if self.is_book()
+                || self.live
+                || !self.context.periods.is_empty()
+                || self.context.history_revision_invariant
+            {
+                return Err(PluginError::new(
+                    codes::INCOMPATIBLE,
+                    "since requires a bar descriptor with live=false, no periods and no history_revision_invariant",
+                ));
+            }
+            let declared = !key.is_empty()
+                && self
+                    .params
+                    .iter()
+                    .any(|p| &p.key == key && matches!(p.kind, ParamKind::Time { .. } | ParamKind::AnchorPoint { .. }));
+            if !declared {
+                return Err(PluginError::new(codes::INCOMPATIBLE, "since must name a time or anchor_point param"));
+            }
         }
         let mut pkeys = std::collections::BTreeSet::new();
         for p in &self.params {
