@@ -1,0 +1,18 @@
+[workspace]
+
+[package]
+name = "fold-lines"
+version = "0.0.0-test"
+edition = "2021"
+publish = false
+description = "Public test fixture: resumable fold over one anchored line"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+cvd-indicator-sdk = { path = "../../crates/indicator-sdk" }
+
+[profile.release]
+panic = "abort"
+lto = true

@@ -572,6 +572,28 @@ pub struct ContextSpec {
     /// started at the first index of the `anchor_span` range keeps it.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present_string")]
     pub since: Option<String>,
+    /// Opts into resumable prefix folding ([`crate::abi::OP_FOLD`]). The only
+    /// accepted value is `"lines-v1"`; absent means the operation is not
+    /// offered. History behaviour is unchanged either way.
+    ///
+    /// Requires `since` to name the descriptor's only time-like parameter, an
+    /// `anchor_point`, and 1 to 4 price-pane line or styled-line plots without
+    /// preview.
+    ///
+    /// By declaring it the plugin promises that, for fixed params and scope:
+    ///
+    /// * folding the bars from the anchor in any sequence of valid chunks gives
+    ///   the same values and the same final state as folding them in one chunk;
+    /// * output, state and errors do not depend on the request revision;
+    /// * equal requests produce identical result bytes, state included;
+    /// * every folded value equals the History value for the same bar bit for
+    ///   bit, nulls included, wherever the History window covers the anchor.
+    ///
+    /// The state is opaque to the host and is only meaningful to the exact
+    /// module that produced it. The host cannot prove these promises from the
+    /// descriptor; plugins should test them.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present_string")]
+    pub fold: Option<String>,
 }
 
 /// Instrument metadata a book plugin may opt into (`context.book`).
@@ -1550,6 +1572,40 @@ impl Descriptor {
                     .any(|p| &p.key == key && matches!(p.kind, ParamKind::Time { .. } | ParamKind::AnchorPoint { .. }));
             if !declared {
                 return Err(PluginError::new(codes::INCOMPATIBLE, "since must name a time or anchor_point param"));
+            }
+        }
+        if let Some(mode) = &self.context.fold {
+            if mode.as_str() != "lines-v1" {
+                return Err(PluginError::new(codes::INCOMPATIBLE, "fold must be \"lines-v1\" when present"));
+            }
+            if self.is_book() || self.live || !self.context.periods.is_empty() {
+                return Err(PluginError::new(
+                    codes::INCOMPATIBLE,
+                    "fold requires a bar descriptor with live=false and no periods",
+                ));
+            }
+            let mut time_params =
+                self.params.iter().filter(|p| matches!(p.kind, ParamKind::Time { .. } | ParamKind::AnchorPoint { .. }));
+            let anchored = match (self.context.since.as_deref(), time_params.next(), time_params.next()) {
+                (Some(key), Some(p), None) => p.key == key && matches!(p.kind, ParamKind::AnchorPoint { .. }),
+                _ => false,
+            };
+            if !anchored {
+                return Err(PluginError::new(
+                    codes::INCOMPATIBLE,
+                    "fold requires since to name the only time or anchor_point param, which must be an anchor_point",
+                ));
+            }
+            let lines_only = self.outputs.iter().all(|o| {
+                !o.readout_only
+                    && o.pane == Pane::Price
+                    && matches!(o.kind, OutputKind::Line | OutputKind::StyledLine { preview: None, .. })
+            });
+            if !(1..=4).contains(&self.outputs.len()) || !lines_only {
+                return Err(PluginError::new(
+                    codes::INCOMPATIBLE,
+                    "fold requires 1 to 4 visible price-pane line or styled_line outputs without preview",
+                ));
             }
         }
         let mut pkeys = std::collections::BTreeSet::new();
