@@ -32,10 +32,12 @@ The SDK enables `serde_json/float_roundtrip` for bit-exact finite `f64` values.
 * `context.bars` (optionally per timeframe `1m 5m 15m 30m 1h`) is the bounded
   warm-up the host supplies **before** the first requested output bar. Max 8192.
   Required context comes from this declaration, never from host constants.
-* `context.since: string` (optional, omitted when unset; history-only bar
-  descriptors) — key of a `time` or `anchor_point` parameter. Hints that context
-  is needed only back to that time; see
+* `context.since: string` (optional, omitted when unset; bar descriptors with
+  `live: false` only, which may also declare `fold`) — key of a `time` or
+  `anchor_point` parameter. Hints that context is needed only back to that time; see
   [Context since an anchor](#context-since-an-anchor).
+* `context.fold: "lines-v1"` (optional, omitted when unset; anchored line descriptors
+  only) — opts in to the [resumable fold](#resumable-fold).
 * `context.book_delta: bool` (default `false`, omitted when false; book
   descriptors only) — opts in to
   [incremental book updates](plugin-wasm-v1.md#incremental-book-updates-op-5-optional).
@@ -183,8 +185,9 @@ only the bars back to that anchor instead of the full fixed prefix:
 
 * The value must be the nonempty key of a declared `time` or `anchor_point` parameter.
   `null` and non-string values are rejected; omit the key instead.
-* It is valid only for stateless bar History: `live: false`, not a book descriptor, and
-  no `periods` or `history_revision_invariant`. `per_tf` is allowed.
+* It is valid only for history-only bar descriptors, meaning `live: false`, with no
+  `periods` or `history_revision_invariant`. `per_tf` is allowed, and so is
+  [`context.fold`](#resumable-fold) under its own rules.
 * `context.bars`, or its `per_tf` override, remains the maximum number of preceding bars.
   `0` is valid and means no extra prefix.
 * A parameter time of `0` means unset. Other times are inclusive closing seconds: for a
@@ -408,6 +411,10 @@ receive no credentials, SQL, browser or network authority.
   mismatch → `stale_generation`. `append` must be strictly after the last bar;
   `replace` overwrites a bar in the window (never accumulates). A rejected
   delta leaves state unchanged. Output covers first touched bar → window end.
+* `FOLD` — `{scope, revision, anchor, through, state, bars}`: optional and stateless.
+  Extends an anchored prefix by one chunk and returns `{output, state}`, where `output`
+  has the form below. Only for descriptors that declare `context.fold`; see
+  [Resumable fold](#resumable-fold).
 
 Output is `{times, series}`. `series` is keyed by descriptor output key; its
 set of keys must match the descriptor exactly. Each entry has a `type` and:
@@ -433,6 +440,100 @@ are limited to 512 bytes and must not expose host diagnostics. Browser-host
 revision guards and failures are specified in the
 [WASM contract](plugin-wasm-v1.md#5-history-and-live-semantics).
 
+### Resumable fold
+
+`FOLD` (operation 6) computes an anchored line indicator chunk by chunk. The host passes
+back the state returned for the prefix, so earlier bars are not sent again. `HISTORY` is
+unchanged.
+
+**Descriptor.** `context.fold` must be exactly `"lines-v1"`, and:
+
+* the descriptor is for bars, with `live: false` and no `periods`;
+* `context.since` names an `anchor_point`, which is the only `time` or `anchor_point`
+  parameter (`since` also excludes `history_revision_invariant`);
+* there are 1 to 4 outputs, all `line` or `styled_line` in the `price` pane, without
+  `readout_only` or `preview`.
+
+An absent key means the operation is not offered; `null` is rejected. The ABI number stays
+1 and existing modules need no rebuild. A reader that ignores unknown `context` keys sees
+an ordinary History indicator. A strict reader that rejects unknown keys refuses the whole
+descriptor, so omit the field for such hosts. Exhaustive Rust `ContextSpec` literals must
+add `fold: None` or `..Default::default()`; exhaustive patterns must add `fold` or `..`.
+
+**Request.** All six keys are required. An initial request sends `"state": null`; it does
+not omit the key:
+
+| Field | Value |
+|---|---|
+| `scope` | `Scope`; its timeframe must be supported and defines a positive `step` in seconds |
+| `revision` | unsigned 64-bit integer |
+| `anchor` | signed 64-bit integer > 0 with `anchor % step == step - 1`, equal to the time of the `since` parameter |
+| `through` | signed 64-bit integer; `0` if and only if `state` is `null`, otherwise the time of the last bar in the sealed prefix |
+| `state` | `null` initially, then the string returned for the sealed prefix, unchanged |
+| `bars` | array of 1 to 1024 `InputBar` |
+
+The first bar is at `anchor` initially and at `through + step` on resume. Each later bar is
+exactly `step` after the previous one. A resumed `through` is on the same grid, at or after
+`anchor`. Every required bar time must fit in a signed 64-bit integer; overflow is rejected,
+never wrapped. State is 1 to 4096 bytes, written as lowercase hex without JSON escapes.
+
+**Result.** `output` and `state` are both required, and `state` is never null. `output.times`
+must equal the times of the request's `bars`. The result is compact JSON in this exact form,
+with `series` keys in sorted order:
+
+```json
+{"output":{"times":[59],"series":{"trace":{"type":"line","values":[1.0]}}},"state":"ab"}
+```
+
+Here `ab` is an arbitrary one-byte state that shows the codec, not the state schema of the
+example module. Readers must compare the original bytes with the canonical re-encoding, as
+`fold::decode_result` does. This byte check applies to results only. Requests have no
+canonical spelling: send the keyed form above, but do not treat decoder acceptance as proof
+that a request used it.
+
+**Limits.** A request is at most 1,048,576 bytes, checked before parsing. Bars are counted
+while decoding, and the state length is checked before its bytes are allocated. A result is
+at most 262,144 bytes, checked after encoding and again before a reader parses it. These
+limits do not bound total heap use. Hosts need their own element budget and must validate
+`output` against the descriptor.
+
+The `export_fold!` adapter validates `output`, including that numbers are finite, before
+encoding. The raw codec does not: callers of `fold::encode_result` must reject non-finite
+numbers first.
+
+**Author promises.** For the same module, scope, parameters and anchor:
+
+* Given identical, continuous, ordered bars from the inclusive anchor, every valid
+  partition into chunks gives the same values and final state as one logical pass, bit for
+  bit, including null positions and the sign of zero. That pass may be longer than a single
+  call allows.
+* Output, state and errors do not depend on `revision`, and equal requests give identical
+  result bytes. This does not permit reuse of `HISTORY` results across revisions.
+* A folded value is bitwise equal to the `HISTORY` value for the same bar, including null
+  positions and the sign of zero. This covers only rows that `HISTORY` actually outputs and
+  whose identical, contiguous prefix, from the anchor to that row inclusive, is in its input
+  and within the plugin's declared `HISTORY` span. That span includes the anchor bar and is
+  at most `context.bars_for(tf) + 1` bars; if the plugin declares a smaller one, the smaller
+  one applies. Presence of the anchor alone is not enough.
+
+**Checkpoints.** A sealed checkpoint is the initial `through: 0` and `state: null`, or the
+`state` of an accepted result with the time of its last bar as `through`, where every bar
+from the anchor on is a verified close. The host must bind it to the exact module and
+capability, resolved parameters, `scope`, anchor and verified unchanged prefix, and to any
+source and series identity that `scope` does not express. Provenance cannot be inferred from
+the time grid or the state schema: a state from other data can pass every check.
+
+After a correction, discard every value at or after the corrected bar and every checkpoint
+whose `through` is at or after it. Then refold the whole suffix from the latest remaining
+sealed checkpoint. An error or rejected result never advances a checkpoint.
+
+**Forming bar.** The host may also evaluate the one forming bar that comes next, alone in
+its request. Every replacement starts from the same sealed `state` and `through`, and every
+provisional state is discarded. Once the close is verified, evaluate that bar again from the
+sealed checkpoint; only this accepted result advances it. The request has no finality or
+preview signal, and the invocation, time and chunk length cannot prove that a bar is closed.
+This is neither a live operation nor a [segment preview](#segment-preview).
+
 ## Authoring
 
 Implement `cvd_indicator_sdk::Indicator` once, choosing the data domain, and
@@ -455,6 +556,18 @@ there is no native C ABI. Native tests drive `author::Instance` or
 `wasm::WasmGlue` directly. A module's descriptor must match its `Domain`
 (a `Book` descriptor declares `order_book`; a `Bars` one must not): both
 `cvd_describe` and `cvd_create` reject a mismatch as `incompatible`.
+
+For a [resumable fold](#resumable-fold), also implement `fold::Fold`, set `context.fold`
+and `context.since`, and replace the export with `export_fold!(MyType);`. Each step is
+explicit: implementing the trait does not change the descriptor. With `export_indicator!`,
+a descriptor that declares `fold` still loads, but operation 6 is unknown to the module.
+With `export_fold!` but no `context.fold`, every fold call returns an error.
+
+The state must hold everything needed to continue, because each call builds a fresh
+indicator. Version its bytes and reject any you do not recognize. Sharing one step function
+between `compute` and `fold` helps keep them bitwise equal; test several partitions. See the
+[fold-lines example](../examples/fold-lines/src/lib.rs). Native tests can drive
+`fold::FoldGlue`.
 
 ### Book indicators
 

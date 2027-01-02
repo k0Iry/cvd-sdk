@@ -1,23 +1,41 @@
 //! Wire codec for the additive `OP_FOLD` operation.
 //!
 //! A fold advances an anchored, line-only bar computation over one contiguous
-//! chunk of closed bars. The host keeps the returned state and hands it back
-//! unchanged with the next chunk. The state schema belongs to the exact module
-//! that produced it: neither the host nor this codec interprets its bytes.
+//! chunk of bars. The host keeps the state of the verified closed prefix and
+//! hands it back unchanged with the next chunk. The state schema belongs to the
+//! exact module that produced it: neither the host nor this codec interprets its
+//! bytes.
+//!
+//! The chunk may instead be the one forming bar that directly follows the sealed
+//! prefix. Nothing in the protocol marks it as such: neither the invocation, the
+//! bar time nor the chunk length proves that a bar is final. The host therefore:
+//!
+//! * evaluates every replacement of that bar from the same sealed state and
+//!   `through` (null and 0 when the bar is the anchor);
+//! * discards every provisional state;
+//! * evaluates the verified close again from the sealed checkpoint;
+//! * advances the checkpoint only for an accepted, verified closed prefix.
+//!
+//! This is neither a live operation nor a drawing preview.
 //!
 //! Limits enforced here:
 //!
-//! * a request body is at most [`MAX_FOLD_INPUT`] bytes, checked before parsing;
-//! * a request carries 1 to [`MAX_FOLD_ROWS`] bars, counted while decoding;
-//! * a state is 1 to [`MAX_FOLD_STATE`] bytes, sent as lowercase hex without
-//!   string escapes, and its length is checked before it is allocated;
-//! * an encoded result is at most [`MAX_FOLD_OUTPUT`] bytes, and is accepted only
+//! * a request body is at most [`MAX_FOLD_INPUT`](crate::fold::MAX_FOLD_INPUT)
+//!   bytes, checked before parsing;
+//! * a request carries 1 to [`MAX_FOLD_ROWS`](crate::fold::MAX_FOLD_ROWS) bars,
+//!   counted while decoding;
+//! * a state is 1 to [`MAX_FOLD_STATE`](crate::fold::MAX_FOLD_STATE) bytes,
+//!   sent as lowercase hex without string escapes, and its length is checked
+//!   before it is allocated;
+//! * an encoded result is at most
+//!   [`MAX_FOLD_OUTPUT`](crate::fold::MAX_FOLD_OUTPUT) bytes, and is accepted only
 //!   if it is byte-identical to its canonical compact encoding.
 //!
 //! The byte limits do not bound how many nested elements an output contains.
 //! Hosts must apply their own element budget, and must check separately that the
 //! output matches the module descriptor. JSON has no non-finite numbers, so
-//! callers of [`encode_result`] must reject them beforehand.
+//! callers of [`encode_result`](crate::fold::encode_result) must reject them
+//! beforehand.
 
 mod adapter;
 
@@ -38,7 +56,8 @@ pub const MAX_FOLD_ROWS: usize = 1024;
 /// Maximum decoded state size in bytes.
 pub const MAX_FOLD_STATE: usize = 4096;
 
-/// A validated fold request, as returned by [`decode_request`].
+/// A fold request with a valid wire form and close grid, as returned by
+/// [`decode_request`].
 #[derive(Debug)]
 pub struct FoldRequest {
     /// Market and timeframe the bars belong to.
@@ -47,11 +66,13 @@ pub struct FoldRequest {
     pub revision: u64,
     /// Close time of the first bar of the whole fold.
     pub anchor: i64,
-    /// Close time of the last bar already folded, or 0 for an initial request.
+    /// Close time of the last bar of the sealed prefix, or 0 for an initial
+    /// request.
     pub through: i64,
-    /// Opaque state of the folded prefix, absent only for an initial request.
+    /// Opaque state of the sealed prefix, absent only for an initial request.
     pub state: Option<Vec<u8>>,
-    /// Contiguous closed bars that follow the prefix.
+    /// Contiguous bars that follow the prefix, or start at the anchor for an
+    /// initial request. Their finality is not established.
     pub bars: Vec<InputBar>,
 }
 
@@ -78,11 +99,15 @@ struct ResultWire<'a> {
     state: &'a str,
 }
 
-/// Decodes and fully validates a fold request.
+/// Decodes a fold request and validates its wire form and close grid.
 ///
 /// Beyond the size limits this checks that the bars are valid, that `through`
 /// is 0 exactly when the state is null, and that the bars continue the anchored
 /// close grid without gaps.
+///
+/// It does not establish that the bars are final or fresh, that the state has a
+/// schema the module recognises, or that the state belongs to this module,
+/// scope, parameters and prefix.
 pub fn decode_request(body: &[u8]) -> Result<FoldRequest, PluginError> {
     if body.len() > MAX_FOLD_INPUT {
         return Err(PluginError::invalid_input("fold request is too large"));

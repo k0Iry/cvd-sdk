@@ -5,6 +5,10 @@
 //! session semantics; the SDK owns parameters, validation, result slots and
 //! the `cvd-wasm` v1 exports for both domains through one runtime
 //! ([`crate::wasm::WasmGlue`]).
+//!
+//! A bar indicator that supports resumable prefix folding also implements
+//! [`crate::fold::Fold`] and calls [`crate::export_fold!`] instead. `Fold` is
+//! additive: [`Indicator`] is still required and serves every other operation.
 
 use crate::author::{ComputeContext, SeriesSet};
 use crate::book::{BookDelta, BookSnapshot, PriceLevels};
@@ -80,6 +84,11 @@ pub trait Indicator: Sized + Send + 'static {
 /// `export_indicator!(Bars: T)` or `export_indicator!(Book: T)`. The exports
 /// are emitted on `wasm32` only; native builds drive
 /// [`crate::author::Instance`] or [`crate::wasm::WasmGlue`] directly.
+///
+/// For an indicator that implements [`crate::fold::Fold`], use
+/// [`crate::export_fold!`] instead. This macro does not serve
+/// [`crate::abi::OP_FOLD`] (6): declaring `context.fold` in the descriptor does
+/// not enable it here.
 #[macro_export]
 macro_rules! export_indicator {
     (Bars: $ty:ty) => {

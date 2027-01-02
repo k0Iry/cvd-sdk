@@ -580,14 +580,24 @@ pub struct ContextSpec {
     /// `anchor_point`, and 1 to 4 price-pane line or styled-line plots without
     /// preview.
     ///
-    /// By declaring it the plugin promises that, for fixed params and scope:
+    /// A request may carry the one forming bar after the sealed prefix, without
+    /// any finality signal; [`crate::fold`] describes how the host handles it.
     ///
-    /// * folding the bars from the anchor in any sequence of valid chunks gives
-    ///   the same values and the same final state as folding them in one chunk;
-    /// * output, state and errors do not depend on the request revision;
+    /// By declaring it the plugin promises that, for fixed params (the anchor
+    /// included) and scope:
+    ///
+    /// * for identical continuous, ordered bars from the anchor (included), any
+    ///   partition into valid chunks gives the same values and the same final
+    ///   state as one logical pass, which need not fit in a single request;
+    /// * output, state and errors do not depend on the request revision, which
+    ///   does not make History results reusable across revisions;
     /// * equal requests produce identical result bytes, state included;
     /// * every folded value equals the History value for the same bar bit for
-    ///   bit, nulls included, wherever the History window covers the anchor.
+    ///   bit, null positions and signed zero included, on each History output
+    ///   row whose contiguous bars from the anchor to that row (both included)
+    ///   are identical and within the plugin's declared History span, at most
+    ///   `bars_for(tf) + 1` bars. An anchor merely present in the History
+    ///   window is not sufficient.
     ///
     /// The state is opaque to the host and is only meaningful to the exact
     /// module that produced it. The host cannot prove these promises from the

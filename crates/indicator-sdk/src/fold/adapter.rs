@@ -12,10 +12,15 @@ const FOLD_CONTRACT: &str = "lines-v1";
 
 /// A bar indicator that can extend a closed prefix from a compact state.
 ///
-/// `state` is `None` for the chunk starting at the anchor; afterwards it is
-/// exactly the bytes returned for the preceding chunk. The returned series cover
+/// `state` is `None` for a chunk starting at the anchor; otherwise it is exactly
+/// the bytes returned for the sealed prefix. The returned series cover
 /// only `bars`. The state schema belongs to the module and is opaque to the host,
 /// so implementations must reject bytes they do not recognise.
+///
+/// `bars` may be the one forming bar after that prefix, and the same `state` may
+/// be passed again with a replacement of it (see [`crate::fold`]).
+/// Implementations must not infer finality from the invocation, the bar times or
+/// the number of bars.
 pub trait Fold: Indicator<Domain = Bars> {
     fn fold(&self, scope: &Scope, bars: &[InputBar], state: Option<&[u8]>)
         -> Result<(SeriesSet, Vec<u8>), PluginError>;
@@ -119,7 +124,12 @@ fn run_fold<T: Fold>(raw: &[u8], input: &[u8]) -> Result<Vec<u8>, PluginError> {
 
 /// Export a [`Fold`] indicator through the standard WASM entry points.
 ///
-/// Use in place of the plain export macro; the set of WASM exports is the same.
+/// Use in place of `export_indicator!`; the set of WASM exports is the same.
+/// Exporting a [`Fold`] type with `export_indicator!` by mistake still compiles,
+/// but leaves `OP_FOLD` unserved even if the descriptor declares it.
+///
+/// The macro expands to nothing on other targets, so the [`Fold`] bound is only
+/// checked when building for `wasm32`.
 #[macro_export]
 macro_rules! export_fold {
     ($ty:ty) => {
