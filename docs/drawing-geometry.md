@@ -1,9 +1,15 @@
 # Drawing geometry
 
+Declare levels, lines, channels and filled zones that the host draws without running plugin code.
+
+**Jump to:** [declare a tool](#declaring-a-tool) · [position and time](#position-and-time) ·
+[labels](#labels) · [test](#test-the-package) · [limits](#compatibility-and-limits)
+
 ## Build one package
 
-The Drawing Tools example belongs to the separate `cvd-indicators` repository, not this SDK.
-Paths to it below are relative to a `cvd-indicators` checkout. Build from that checkout's
+[Drawing Tools](https://github.com/k0Iry/cvd-indicators/tree/master/examples/drawing-tools) is a
+complete package in the separate `cvd-indicators` repository, not this SDK. Paths to it below are
+relative to a checkout of that repository. Build from that checkout's
 root (so Cargo picks up the WASM memory limit):
 
 ```sh
@@ -15,8 +21,9 @@ out="$PWD/../drawing-tools/wasm32-unknown-unknown/release"
 
 Import `drawing_tools.wasm` from `$out` in **Indicators**. One file adds nine tools to
 **Draw**. To change a tool, edit its Rust declaration,
-rebuild and reimport. **Replacing the package clears its drawings.** For a separate
-experiment, change the package ID and name before importing.
+rebuild and reimport. In the current browser UI, a compatible
+replacement, such as a color change, keeps saved drawings; an incompatible one is rejected if it
+affects them. For a separate experiment, change the package ID and name before importing.
 
 ## Examples
 
@@ -135,5 +142,6 @@ same candle and in reverse order.
 * `bps` reaches at most 10 times the anchor distance in either direction. A stroke outside
   the visible price range is not shown, and the price scale does not grow to include it.
 * Curves and custom text are not supported.
-* Drawings last for the session only. Each counts as one toward the shared limit of 32,
+* The host decides how long drawings are kept; see
+  [what the browser keeps](../README.md#what-the-browser-keeps). Each drawing counts as one toward the shared limit of 32,
   however many parts it has.

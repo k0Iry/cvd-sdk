@@ -1,61 +1,60 @@
 # cvd-sdk
 
-Rust SDK for writing CVD indicator plugins. An indicator is an ordinary Rust crate that builds to a WebAssembly module and runs in the browser inside a CVD host.
+Rust types and a WebAssembly ABI for browser indicators and drawing tools.
+This is the [SDK](crates/indicator-sdk), not the chart app. For ready-to-import
+files, see [public indicators](https://github.com/k0Iry/cvd-indicators#use).
 
-This repository contains:
-
-- [`crates/indicator-sdk`](crates/indicator-sdk): the `cvd-indicator-sdk` crate, with the authoring types and the browser WASM plugin ABI.
-- [`examples/anchor-count`](examples/anchor-count): a small, complete plugin that computes history only (`live: false`).
-- [`examples/fold-lines`](examples/fold-lines): a plugin that also supports the optional resumable fold, which extends a closed prefix from a compact state.
-
-The host application is not included. More indicators are maintained in [k0Iry/cvd-indicators](https://github.com/k0Iry/cvd-indicators).
+[Build an example](#quickstart) · [Write a plugin](#write-your-own-plugin) · [API and ABI](#documentation)
 
 ## Quickstart
 
-Install Rust through [rustup](https://rustup.rs), which picks up the toolchain pinned in this repository. Then, from the repository root, add the WASM target:
+Use [rustup](https://rustup.rs) and Rust 1.96 or later. From this repository's
+root, build one example in its own workspace. Each has its own lockfile.
 
 ```sh
 rustup target add wasm32-unknown-unknown
-```
-
-Test the SDK natively and check that it builds for WASM:
-
-```sh
-cargo test --locked
-cargo build --locked --target wasm32-unknown-unknown --profile wasm-release
-```
-
-Each example is its own workspace with its own lockfile, so run its commands from its directory. For `anchor-count`:
-
-```sh
-cd examples/anchor-count
+cd examples/anchor-count  # or examples/fold-lines
 cargo test --locked
 cargo build --locked --release --target wasm32-unknown-unknown
 ```
-
-The plugin is written to `target/wasm32-unknown-unknown/release/anchor_count.wasm`, relative to the example directory.
-
-For `fold-lines`, start again from the repository root:
-
-```sh
-cd examples/fold-lines
-cargo test --locked
-cargo build --locked --release --target wasm32-unknown-unknown
-```
-
-The plugin is written to `target/wasm32-unknown-unknown/release/fold_lines.wasm`, relative to that directory.
 
 ### Import and apply
 
-Import the `.wasm` file into a CVD host that supports the SDK's ABI version, then apply the indicator to a chart. For `anchor-count`, also set **Start** to the exact time of a bar in the loaded window. Until you do, every value is null and nothing is drawn.
+Open **Indicators → Import** in a compatible CVD chart. Choose the file under
+`target/wasm32-unknown-unknown/release/` **inside the example directory**:
+
+- [anchor_count.wasm](examples/anchor-count): enable the indicator, pick an exact
+  candle in **Params → Start** and apply. Without that bar the count is empty.
+- [fold_lines.wasm](examples/fold-lines): on a fold-capable host, use **Draw →
+  Computed · saved per timeframe** and pick a candle to start a price line.
+
+### What the browser keeps
+
+These are current **host** choices, not SDK guarantees. Files and settings stay in
+this browser profile for this site. Clearing site data removes them.
+
+| Action | After reload |
+| --- | --- |
+| Draw with a [geometry package](docs/plugin-api-v1.md#drawing-packages) | Saved points follow the same market and Source/Agg mode across timeframes. |
+| Draw a computed indicator | The definition returns on the same market, mode and timeframe. |
+| Indicators → Place, Replay, Follow or Extended | Temporary; only the saved original remains, if any. |
+
+Compatible drawing package updates keep saved drawings; incompatible updates that
+affect them are rejected. Confirming removal deletes them.
 
 ## Write your own plugin
 
-Start from `examples/anchor-count`. Its source shows the whole shape of a plugin: a `Descriptor`, parameters, and an `Indicator` implementation.
+Start from `examples/anchor-count` for a history calculation, or `examples/fold-lines`
+for [resumable folds](docs/plugin-api-v1.md#resumable-fold) (`context.fold`, `Fold`,
+`export_fold!(T)` instead of `export_indicator!(Bars: T)`). For geometry without
+computation, use [Drawing Tools](https://github.com/k0Iry/cvd-indicators/tree/master/examples/drawing-tools).
 
-To support [resumable fold](docs/plugin-api-v1.md#resumable-fold), start from `examples/fold-lines` instead. It sets `context.fold`, implements `Fold`, and exports the plugin with `export_fold!(T)` in place of `export_indicator!(Bars: T)`.
+Copy the example to your repository. Change the crate name, descriptor ID, display
+name and description. Set up Cargo and the memory limit below before building.
 
-In your own repository, depend on the SDK by Git revision. Replace `<commit-sha>` with the full SHA of the commit you want to use:
+### Set up Cargo
+
+Replace the example's `path` dependency with a Git revision, where `<commit-sha>` is the full SHA of the commit you want to use. Your `Cargo.toml` needs these settings:
 
 ```toml
 [lib]
@@ -71,7 +70,10 @@ panic = "abort"
 codegen-units = 1
 ```
 
-Cargo ignores profiles defined by dependencies, so the release profile must be in your own workspace root. Run `cargo build` once to create `Cargo.lock`, commit it, and use `--locked` from then on.
+Profiles belong at the workspace root. Keep `[workspace]` for a standalone crate.
+To join a workspace, remove that empty table, register the member and move the
+profile to the root. The SDK toolchain pin does not carry over. Update `Cargo.lock`
+with the new dependency, commit it and use `--locked` thereafter.
 
 ### Keep the WASM memory limit
 
@@ -85,14 +87,21 @@ When you change the SDK revision, check whether this file changed too.
 
 ## Documentation
 
+From the SDK repository root (not an example), check the library itself:
+
+```sh
+cargo test --locked
+cargo build --locked --target wasm32-unknown-unknown --profile wasm-release
+```
+
 - API reference: run `cargo doc --locked --no-deps --open` from the repository root.
-- [Plugin data and operations](docs/plugin-api-v1.md)
-- [WebAssembly ABI](docs/plugin-wasm-v1.md)
-- [Drawing geometry](docs/drawing-geometry.md)
+- [Plugin data and operations](docs/plugin-api-v1.md): descriptors, parameters, outputs, bars, requests and the Rust traits.
+- [WebAssembly ABI](docs/plugin-wasm-v1.md): exports, limits, live and order-book rules, errors and isolation.
+- [Drawing geometry](docs/drawing-geometry.md): levels, lines, channels and zones without computation.
 
 ## Provenance
 
-The SDK crate was extracted unchanged from `k0Iry/cvd-core` at commit `1ecfefa33c93e9b37abdb5282c1c0346539f95a9`. The example comes from `tests/fixtures/wasm/anchor-count` at the same commit, with its SDK dependency path adjusted for this repository.
+The original SDK crate was extracted unchanged from `k0Iry/cvd-core` at commit `1ecfefa33c93e9b37abdb5282c1c0346539f95a9`. The `anchor-count` example comes from `tests/fixtures/wasm/anchor-count` at the same commit, with its SDK dependency path adjusted for this repository.
 
 ## License
 

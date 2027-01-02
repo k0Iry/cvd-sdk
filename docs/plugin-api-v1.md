@@ -5,6 +5,18 @@ use the [authoring guide](../README.md#write-your-own-plugin);
 for module exports, limits and isolation, use the [WASM contract](plugin-wasm-v1.md).
 Modules run in the browser host; there is no server-side or native runner.
 
+| To | Read |
+|---|---|
+| Declare an indicator | [Descriptor](#4-descriptor) |
+| Add pickers, styled lines, bands, markers or readouts | [Chart vocabulary](#chart-vocabulary) |
+| Calculate from a picked bar | [Counting from an exact anchor](#counting-from-an-exact-anchor-rust), [Context since an anchor](#context-since-an-anchor) |
+| Show a line while its points are dragged | [Segment preview](#segment-preview) |
+| Declare drawing tools without computation | [Drawing packages](#drawing-packages) |
+| Read bar fields | [Canonical input](#5-canonical-input-inputbar) |
+| Handle requests and return output | [Operations](#6-operations-bodies-are-json) |
+| Extend a long calculation from saved state | [Resumable fold](#resumable-fold) |
+| Implement and export in Rust | [Authoring](#authoring), [Book indicators](#book-indicators) |
+
 Definitions: [`model.rs`](../crates/indicator-sdk/src/model.rs) and
 [`author.rs`](../crates/indicator-sdk/src/author.rs). `ComputeContext.phase`
 explicitly distinguishes `History`, `LiveInit` and `LiveUpdate`; do not infer
@@ -358,8 +370,10 @@ In Rust, write a `fn package() -> DrawingPackage` and export it with
   not snap.
 
 The host applies the same checks to a new import and to a stored package. It gives no
-meaning to particular tool ids. The package build steps in
-[Drawing geometry](drawing-geometry.md) are relative to a separate `cvd-indicators` checkout.
+meaning to particular tool ids. Saving drawings is
+host behavior with no package field; for the current UI, see
+[what the browser keeps](../README.md#what-the-browser-keeps). To build a complete package, follow
+[Drawing geometry](drawing-geometry.md#build-one-package).
 
 ## 5. Canonical input (`InputBar`)
 

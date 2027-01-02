@@ -10,14 +10,24 @@ This document defines the WASM module and browser-host contract. The shared
 
 ## 1. Quick start (Rust SDK)
 
-Copy [`examples/anchor-count`](../examples/anchor-count) (history only), then follow the
-[authoring guide](../README.md#write-your-own-plugin)
-to configure the SDK and memory limit, build a standalone
-`wasm32-unknown-unknown` module, and import it through **Indicators → Import**.
+Follow the [authoring guide](../README.md#write-your-own-plugin) to copy
+[`examples/anchor-count`](../examples/anchor-count) (history only), pin the SDK, set the
+memory limit, build the module and import it.
 The SDK's `export_indicator!` supplies the exports; no wasm-bindgen or JS glue is
-needed. Exception: resumable fold plugins use `export_fold!` instead (§5b).
+needed. Two kinds of module use another macro instead: `export_fold!` for
+resumable folds (§5b) and `export_drawing_tools!` for
+[drawing packages](plugin-api-v1.md#drawing-packages).
 
-The reference below is for module authors. Shared fields:
+| To | Read |
+|---|---|
+| Fix a rejected module | [Module profile](#3-module-profile), [error codes](#6-runtime-failures-and-isolation) |
+| Implement the ABI without the SDK | [Exports](#4-exports-advanced-abi-reference) |
+| Get history and live updates right | [History and live semantics](#5-history-and-live-semantics) |
+| Read the live order book | [Order-book plugins](#5a-live-order-book-plugins-op-4), [incremental updates](#incremental-book-updates-op-5-optional) |
+| Resume from saved state | [Resumable folds](#5b-resumable-folds-op-6-optional) |
+| Check deadlines and recovery | [Runtime, failures and isolation](#6-runtime-failures-and-isolation) |
+
+Shared fields:
 [Descriptor](plugin-api-v1.md#4-descriptor) ·
 [Canonical input](plugin-api-v1.md#5-canonical-input-inputbar).
 
