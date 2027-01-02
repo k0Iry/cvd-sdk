@@ -6,6 +6,7 @@ This repository contains:
 
 - [`crates/indicator-sdk`](crates/indicator-sdk): the `cvd-indicator-sdk` crate, with the authoring types and the browser WASM plugin ABI.
 - [`examples/anchor-count`](examples/anchor-count): a small, complete plugin that computes history only (`live: false`).
+- [`examples/fold-lines`](examples/fold-lines): a plugin that also supports the optional resumable fold, which extends a closed prefix from a compact state.
 
 The host application is not included. More indicators are maintained in [k0Iry/cvd-indicators](https://github.com/k0Iry/cvd-indicators).
 
@@ -24,7 +25,7 @@ cargo test --locked
 cargo build --locked --target wasm32-unknown-unknown --profile wasm-release
 ```
 
-The example is its own workspace with its own lockfile, so run its commands from its directory:
+Each example is its own workspace with its own lockfile, so run its commands from its directory. For `anchor-count`:
 
 ```sh
 cd examples/anchor-count
@@ -34,6 +35,16 @@ cargo build --locked --release --target wasm32-unknown-unknown
 
 The plugin is written to `target/wasm32-unknown-unknown/release/anchor_count.wasm`, relative to the example directory.
 
+For `fold-lines`, start again from the repository root:
+
+```sh
+cd examples/fold-lines
+cargo test --locked
+cargo build --locked --release --target wasm32-unknown-unknown
+```
+
+The plugin is written to `target/wasm32-unknown-unknown/release/fold_lines.wasm`, relative to that directory.
+
 ### Import and apply
 
 Import the `.wasm` file into a CVD host that supports the SDK's ABI version, then apply the indicator to a chart. For `anchor-count`, also set **Start** to the exact time of a bar in the loaded window. Until you do, every value is null and nothing is drawn.
@@ -41,6 +52,8 @@ Import the `.wasm` file into a CVD host that supports the SDK's ABI version, the
 ## Write your own plugin
 
 Start from `examples/anchor-count`. Its source shows the whole shape of a plugin: a `Descriptor`, parameters, and an `Indicator` implementation.
+
+To support [resumable fold](docs/plugin-api-v1.md#resumable-fold), start from `examples/fold-lines` instead. It sets `context.fold`, implements `Fold`, and exports the plugin with `export_fold!(T)` in place of `export_indicator!(Bars: T)`.
 
 In your own repository, depend on the SDK by Git revision. Replace `<commit-sha>` with the full SHA of the commit you want to use:
 

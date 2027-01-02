@@ -25,3 +25,7 @@ pub const OP_BOOK: u32 = 4;
 /// successful [`OP_BOOK`] or `OP_BOOK_UPDATE` on the same instance; any error
 /// drops the basis and requires a new full [`OP_BOOK`].
 pub const OP_BOOK_UPDATE: u32 = 5;
+/// Resumable prefix fold over bars (`FoldRequest` body, output plus opaque
+/// state result). Only valid for descriptors declaring `context.fold`. The call
+/// is stateless: everything carried between chunks is in the request's `state`.
+pub const OP_FOLD: u32 = 6;

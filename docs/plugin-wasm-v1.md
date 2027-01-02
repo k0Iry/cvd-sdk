@@ -15,7 +15,7 @@ Copy [`examples/anchor-count`](../examples/anchor-count) (history only), then fo
 to configure the SDK and memory limit, build a standalone
 `wasm32-unknown-unknown` module, and import it through **Indicators → Import**.
 The SDK's `export_indicator!` supplies the exports; no wasm-bindgen or JS glue is
-needed.
+needed. Exception: resumable fold plugins use `export_fold!` instead (§5b).
 
 The reference below is for module authors. Shared fields:
 [Descriptor](plugin-api-v1.md#4-descriptor) ·
@@ -65,7 +65,7 @@ All scalars are `i32`.
 | `cvd_dealloc` | `(ptr, len)` | frees a `cvd_alloc` buffer |
 | `cvd_describe` | `() -> status` | Descriptor JSON, or a [drawing package](plugin-api-v1.md#drawing-packages), in the result slot |
 | `cvd_create` | `(ptr, len) -> status` | creates the one instance from params JSON; a second call → 3 |
-| `cvd_invoke` | `(op, ptr, len) -> status` | op 1 History, 2 LiveInit, 3 LiveUpdate; op 4 Book (full snapshot) only for descriptors declaring the `order_book` input + `price_levels` output (§5a; bar plugins reject it); op 5 BookUpdate only for book descriptors that also set `context.book_delta` (§5a). |
+| `cvd_invoke` | `(op, ptr, len) -> status` | op 1 History, 2 LiveInit, 3 LiveUpdate; op 4 Book (full snapshot) only for descriptors declaring the `order_book` input + `price_levels` output (§5a; bar plugins reject it); op 5 BookUpdate only for book descriptors that also set `context.book_delta` (§5a); op 6 Fold only for bar descriptors that set `context.fold` (§5b). |
 | `cvd_destroy` | `() -> ()` | idempotent |
 | `cvd_result_ptr` / `cvd_result_len` | `() -> i32` | location of the last result |
 
@@ -87,12 +87,14 @@ Placing, moving or deleting a drawing runs no guest code.
   A trap in `cvd_dealloc` is a fatal `trap`.
 - A zero-length region passes the region check, and a successful `cvd_create`
   may return an empty result. A successful `cvd_describe` / `cvd_invoke` must
-  still return valid Descriptor / Output JSON; empty bytes fail validation.
+  still return valid Descriptor / Output JSON, or for op 6 the wrapper in §5b;
+  empty bytes fail validation.
 - Result regions are bounds-checked in 64-bit arithmetic; a bad region is the
   fatal `invalid_output_region`.
 
 **Size limits.** Input ≤ 32 MiB, output ≤ 32 MiB, descriptor ≤ 256 KiB,
 params ≤ 64 KiB, memory ≤ 512 MiB (checked after each call: `memory_limit`).
+Op 6 has tighter input and output limits (§5b).
 
 ## 5. History and live semantics
 
@@ -250,6 +252,48 @@ full depth from those; the two formats have separate rules.
 merges it (`BookDelta::apply`) and passes both the new full book and the change.
 Modules written without the SDK must keep the basis and apply the rules above
 themselves.
+
+## 5b. Resumable folds (op 6, optional)
+
+A bar descriptor opts in with `context.fold: "lines-v1"`. See the
+[fold contract](plugin-api-v1.md#resumable-fold) for requirements and request
+fields. ABI version 1 and ops 1–5 are unchanged.
+
+**SDK.** Implement `Fold` and call `export_fold!(T)` **instead of**
+`export_indicator!`; see [`examples/fold-lines`](../examples/fold-lines). With the
+wrong macro, describe, create and op 1 can work, but op 6 returns status 3.
+`export_fold!` checks the `Fold` bound only on `wasm32`, so build that target too.
+
+- **Calls.** Each fold uses a fresh indicator built from the `cvd_create` params.
+  A rejected second create retains those params; `cvd_destroy` clears them and the
+  result. Every op 6 call hides the previous result, even if it fails.
+- **Result.** Success returns `{"output": <Output>, "state": "<lowercase hex>"}`,
+  not a bare Output. The output covers exactly the request bars.
+- **Limits.** Request ≤ 1 MiB with 1–1024 bars; result ≤ 256 KiB; decoded state
+  1–4096 bytes.
+- **Committed rows.** Advance the sealed `state` and `through` only after accepting
+  the result for a verified closed prefix.
+- **Provisional row.** The host may also evaluate one forming row, the next after
+  `through`. Nothing marks it as forming: invocation, time and length never prove
+  finality. Evaluate each replacement from the same sealed `state` and `through`,
+  and discard every provisional state. Re-evaluate the verified close from the
+  sealed checkpoint. This is neither a live op (2/3) nor a drawing preview.
+- **Equivalence.** For fixed scope, params and anchor, and identical continuous
+  bars from the inclusive anchor, any valid chunking gives the same values and
+  final state as one logical pass, which may exceed the limit of a single call.
+- **History parity.** Values match bit for bit, including null positions and signed
+  zero, only on actual History output rows whose identical contiguous
+  anchor-to-row prefix fits the declared span (at most `bars_for(tf) + 1` bars,
+  anchor included). An anchor being present is not enough.
+- **Revision.** Output, state and errors do not depend on `revision`. This gives no
+  permission to reuse History results across revisions.
+
+**Host checks.** Check the status and bound the result region before copying, for
+errors too. On status 0, enforce an element budget before parsing, require the
+original bytes to be the canonical encoding, then check times, keys, kinds, lengths
+and finite values against the request and descriptor; the raw codec does not check
+the descriptor. Status 1 or 3 commits nothing and is not a general cue to fall back
+to History. Traps remain fatal (§6).
 
 ## 6. Runtime, failures and isolation
 
